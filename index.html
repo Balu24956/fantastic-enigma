@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f0d722">
-<!-- Linienradar Build 10, 30.11.2026 -->
-<meta name="build" content="10">
+<!-- Linienradar Build 13, 01.12.2026 -->
+<meta name="build" content="13">
 <title>Linienradar</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   :root { --bg:#fff; --fg:#111; --muted:#667; --card:#fff; --line:#dde; --acc:#f0d722; --blue:#1a73e8; --bad:#c62828; --good:#1b7f3b; }
   @media (prefers-color-scheme: dark) { :root { --bg:#14161a; --fg:#eee; --muted:#9aa; --card:#1d2026; --line:#333844; --bad:#ff8a80; --good:#69d68a; } }
+  :root { --rot:0deg; --dia:1000px; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:15px/1.3 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; overflow:hidden; }
   #map { position:absolute; inset:0; }
@@ -79,6 +80,20 @@
   #toast { cursor:pointer; position:absolute; z-index:2000; left:50%; top:calc(12px + env(safe-area-inset-top)); transform:translateX(-50%); background:#111; color:#fff; padding:9px 14px; border-radius:10px; font-size:14px; max-width:90vw; display:none; }
   #status { position:absolute; z-index:900; right:8px; top:calc(8px + env(safe-area-inset-top)); padding:4px 9px; font-size:12px; color:var(--muted); background:var(--card); border:1px solid var(--line); border-radius:10px; max-width:60vw; }
   #locate { position:absolute; z-index:900; right:10px; top:calc(112px + env(safe-area-inset-top)); width:34px; height:34px; border-radius:8px; border:2px solid rgba(0,0,0,.25); background:#fff; color:#111; font-size:18px; }
+  /* Fahrtrichtung oben: Karte wird per CSS gedreht (Build 12) */
+  #map.rot { inset:auto; left:50%; top:50%; width:var(--dia); height:var(--dia); margin:calc(var(--dia) / -2) 0 0 calc(var(--dia) / -2); transform:rotate(var(--rot)); transition:transform .7s linear; }
+  #map.rot .leaflet-control-container, #map.rot .stoplbl, #map.rot .leaflet-tooltip { display:none; }
+  #map.rot .veh, #map.rot .me, #map.rot .stopico, #map.rot .stopdot { transform:rotate(calc(-1 * var(--rot))); transition:transform .7s linear; }
+  #compass, #zoomrot { display:none; }
+  body.rotmode #compass { display:block; }
+  body.rotmode #zoomrot { display:flex; }
+  #compass { position:absolute; z-index:900; right:10px; top:calc(152px + env(safe-area-inset-top)); width:34px; height:34px; border-radius:8px; border:2px solid rgba(0,0,0,.25); background:#fff; color:#111; font-size:12px; font-weight:800; line-height:1; padding:0; }
+  #compass i { display:block; font-style:normal; font-size:18px; transition:transform .7s linear; transform:rotate(var(--rot)); }
+  #zoomrot { position:absolute; z-index:900; right:10px; top:calc(40px + env(safe-area-inset-top)); flex-direction:column; gap:0; }
+  #zoomrot button { width:34px; height:34px; border:2px solid rgba(0,0,0,.25); background:#fff; color:#111; font-size:20px; font-weight:700; padding:0; }
+  #zoomrot button:first-child { border-radius:8px 8px 0 0; } #zoomrot button:last-child { border-radius:0 0 8px 8px; border-top:0; }
+  #attr { display:none; position:absolute; z-index:900; left:6px; bottom:calc(58px + env(safe-area-inset-bottom)); font-size:10px; color:var(--muted); background:rgba(255,255,255,.7); padding:0 4px; border-radius:4px; }
+  body.rotmode #attr { display:block; }
   .leaflet-top.leaflet-right { top:calc(34px + env(safe-area-inset-top)); }
 </style>
 </head>
@@ -86,6 +101,9 @@
 <div id="map"></div>
 <div id="status">Lade …</div>
 <button id="locate" title="Mein Standort">📍</button>
+<button id="compass" title="Norden wieder oben"><i>⬆</i></button>
+<div id="zoomrot"><button id="zIn">+</button><button id="zOut">−</button></div>
+<div id="attr">© OpenStreetMap-Mitwirkende</div>
 <div id="toast"></div>
 
 <div id="sheet">
@@ -97,7 +115,7 @@
       <div class="row"><input id="q" type="search" placeholder="Linie filtern, z. B. M11, 200, U8 …" autocomplete="off"><button class="btn sm" id="clear" hidden>✕</button></div>
       <div class="modes">
         <button class="mode on" data-p="bus">🚌 Bus</button><button class="mode on" data-p="tram">🚊 Tram</button>
-        <button class="mode on" data-p="subway">🚇 U</button><button class="mode on" data-p="suburban">🚆 S</button>
+        <button class="mode on" data-p="subway">🚇 U</button><button class="mode on" data-p="suburban">🚆 S</button><button class="mode on" data-p="regional">🚉 RE/RB</button>
       </div>
       <div class="row" style="margin-top:8px"><button class="btn sm" id="hofSel">🏭 Nur Linien meines Hofs</button><span class="muted small" id="hofSelInfo"></span></div>
       <div class="chips" id="chips"></div>
@@ -151,7 +169,7 @@
       <div id="hofBox"></div>
       <div class="muted small" style="margin:6px 0 14px">Planungsstand November 2026 (Aushang „Team Britz“, Vollsanierung Cicerostraße), aus EigenHand übernommen. Änderungen und Anpassungen sind möglich. Im Zweifel gilt der Dienstplan. Eine Linie kann auf mehreren Höfen stehen.</div>
       <div class="muted small">Linienradar zeigt Echtzeitdaten von VBB/BVG über transport.rest. Standort und Favoriten bleiben nur auf diesem Gerät. Nicht während der Fahrt eines Fahrzeugs bedienen.</div>
-      <div class="muted small" style="margin-top:10px">Linienradar · Build 10 · 30.11.2026</div>
+      <div class="muted small" style="margin-top:10px">Linienradar · Build 13 · 01.12.2026</div>
     </div>
 
   </div>
@@ -248,7 +266,7 @@ let meMarker = null, meCircle = null, me = null;
 /* ========== Zustand ========== */
 let mode = 'live', tickN = 0, busy = false, ctrl = null, timer = null;
 const markers = new Map();        // tripId -> {marker,name,color,dim,hi}
-let lines = new Map(), selected = new Set(), products = new Set(['bus','tram','subway','suburban']), query = '';
+let lines = new Map(), selected = new Set(), products = new Set(['bus','tram','subway','suburban','regional']), query = '';
 let curStop = null, depTrips = new Set();
 let trip = null;                  // {id,line,lname,color,direction,stops[],pts[]}
 let ride = null;                  // {watchId,lastI,passed,off,ziel,alerted,follow,wake}
@@ -268,7 +286,7 @@ function drawVehicles(movs, dimFn, hiFn) {
     const dim = dimFn ? dimFn(name, m) : false, hi = hiFn ? hiFn(name, m) : false;
     const pos = [m.location.latitude, m.location.longitude];
     const next = m.nextStopovers && m.nextStopovers[0] && m.nextStopovers[0].stop ? m.nextStopovers[0].stop.name : '';
-    const html = `<b>${esc(name)}</b> → ${esc(m.direction || '?')}${next ? `<br><small>nächster Halt: ${esc(next)}</small>` : ''}${(HOEFE_MAP[name.toUpperCase()] ? `<br><small>🏭 ${esc(HOEFE_MAP[name.toUpperCase()].join(', '))}</small>` : '')}<br><button class="btn sm" data-trip="${esc(id)}" style="margin-top:6px">Linie öffnen</button>`;
+    const html = `<b>${esc(name)}</b> → ${esc(m.direction || '?')}${next ? `<br><small>nächster Halt: ${esc(next)}</small>` : ''}${m.line.operator && m.line.operator.name ? `<br><small>Betreiber: ${esc(m.line.operator.name)}</small>` : ''}${(HOEFE_MAP[name.toUpperCase()] ? `<br><small>🏭 ${esc(HOEFE_MAP[name.toUpperCase()].join(', '))}</small>` : '')}<br><button class="btn sm" data-trip="${esc(id)}" style="margin-top:6px">Linie öffnen</button>`;
     seen.add(id);
     let e = markers.get(id);
     if (e) {
@@ -294,7 +312,7 @@ async function radar(b, extra = {}) {
     north:b.getNorth(), south:b.getSouth(), west:b.getWest(), east:b.getEast(),
     results:400, frames:1, duration:30, polylines:false, subStops:false, entrances:false, linesOfStops:false,
     bus:products.has('bus'), tram:products.has('tram'), subway:products.has('subway'), suburban:products.has('suburban'),
-    regional:false, express:false, ferry:false, ...extra
+    regional:products.has('regional'), express:false, ferry:false, ...extra
   };
   const j = await api('/radar', p);
   return j;
@@ -303,17 +321,25 @@ async function radar(b, extra = {}) {
 /* ========== Live-Modus ========== */
 const visibleName = n => selected.size ? selected.has(n) : (!query || n.toLowerCase().includes(query.toLowerCase()));
 async function tickLive() {
-  if (map.getZoom() < MIN_ZOOM) { setStatus('Näher heranzoomen'); return; }
-  const j = await radar(map.getBounds());
-  const movs = (j.movements || []).filter(m => m.line && products.has(m.line.product));
+  const zoomOk = map.getZoom() >= MIN_ZOOM, reg = products.has('regional');
+  if (!zoomOk && !reg) { setStatus('Näher heranzoomen'); return; }
+  let movs = [];
+  if (zoomOk) { const j = await radar(map.getBounds(), reg ? { regional:false } : {}); movs = (j.movements || []).filter(m => m.line && products.has(m.line.product)); }
+  if (reg) { // Züge extra holen, damit sie nicht von den vielen Bussen verdrängt werden
+    try {
+      const jr = await radar(map.getBounds(), { results:300, bus:false, tram:false, subway:false, suburban:false, regional:true, duration:60 });
+      const have = new Set(movs.map(m => m.tripId));
+      (jr.movements || []).filter(m => m.line && m.line.product === 'regional' && !have.has(m.tripId)).forEach(m => movs.push(m));
+    } catch (e) { if (!zoomOk) throw e; }
+  }
   const nl = drawVehicles(movs, n => !visibleName(n));
   for (const s of selected) if (!nl.has(s) && lines.has(s)) nl.set(s, lines.get(s));
   lines = nl; renderChips();
   const vis = [...markers.values()].filter(e => !e.dim).length;
-  setStatus(`${vis} Fahrzeuge · ${lines.size} Linien · ${new Date().toLocaleTimeString('de-DE')}`);
+  setStatus(`${vis} Fahrzeuge · ${lines.size} Linien · ${new Date().toLocaleTimeString('de-DE')}` + (!zoomOk ? ' · nur Züge (zoomen für Busse)' : ''));
 }
 function renderChips() {
-  const order = { subway:0, suburban:1, tram:2, bus:3 };
+  const order = { subway:0, suburban:1, regional:2, tram:3, bus:4 };
   const arr = [...lines.entries()].filter(([n]) => selected.has(n) || !query || n.toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => (order[a[1].product] - order[b[1].product]) || a[0].localeCompare(b[0], 'de', { numeric:true }));
   const el = $('#chips'); el.innerHTML = '';
@@ -589,7 +615,7 @@ async function tickStop() {
   const j = await api('/stops/' + encodeURIComponent(curStop.id) + '/departures', {
     duration:60, results:20, remarks:false, language:'de',
     bus:products.has('bus'), tram:products.has('tram'), subway:products.has('subway'), suburban:products.has('suburban'),
-    regional:false, express:false, ferry:false
+    regional:products.has('regional'), express:false, ferry:false
   });
   const deps = j.departures || [];
   depTrips = new Set(deps.map(d => d.tripId));
@@ -624,15 +650,17 @@ async function searchLine(name, quiet) {
   const key = name.toLowerCase();
   setStatus('Suche ' + name + ' …'); $('#lineDirs').innerHTML = ''; $('#lineInfo').innerHTML = '<span class="muted">Suche läuft …</span>';
   let found = [];
+  const isTrain = /^(re|rb|rx|fex)\d/i.test(name);   // Regionalzug; Ersatzbusse mit gleichem Namen ausblenden
+  const prodOk = l => !isTrain || l.product === 'regional' || l.product === 'express';
   try { // 1) Fahrten nach Liniennamen
     const j = await api('/trips', { query:name, results:40, stopovers:false, language:'de' });
-    found = (j.trips || []).filter(t => t.line && lname(t.line).toLowerCase() === key).map(t => ({ id:t.id, line:t.line, direction:t.direction || (t.destination && t.destination.name) || '' }));
+    found = (j.trips || []).filter(t => t.line && lname(t.line).toLowerCase() === key && prodOk(t.line)).map(t => ({ id:t.id, line:t.line, direction:t.direction || (t.destination && t.destination.name) || '' }));
   } catch (e) { /* weiter mit Radar */ }
   if (!found.length) { // 2) Fallback: Radar im Kartenausschnitt, dann ganz Berlin
-    for (const b of [map.getBounds(), L.latLngBounds([52.34, 13.08], [52.68, 13.76])]) {
+    for (const b of [map.getBounds(), L.latLngBounds([52.34, 13.08], [52.68, 13.76])].concat(isTrain ? [L.latLngBounds([51.2, 11.2], [53.7, 15.1])] : [])) {
       try {
-        const r = await radar(b, { results:800, bus:true, tram:true, subway:true, suburban:true });
-        found = (r.movements || []).filter(m => m.line && lname(m.line).toLowerCase() === key).map(m => ({ id:m.tripId, line:m.line, direction:m.direction }));
+        const r = await radar(b, { results:800, bus:true, tram:true, subway:true, suburban:true, regional:true });
+        found = (r.movements || []).filter(m => m.line && lname(m.line).toLowerCase() === key && prodOk(m.line)).map(m => ({ id:m.tripId, line:m.line, direction:m.direction }));
       } catch (e) {}
       if (found.length) break;
     }
@@ -644,8 +672,8 @@ async function searchLine(name, quiet) {
   found.forEach(addDir);
   if (byDir.size < 2) { // zweite Richtung über das Radar nachsuchen
     try {
-      const r = await radar(L.latLngBounds([52.34, 13.08], [52.68, 13.76]), { results:800, bus:true, tram:true, subway:true, suburban:true });
-      (r.movements || []).filter(m => m.line && m.tripId && m.direction && lname(m.line).toLowerCase() === key).forEach(m => addDir({ id:m.tripId, line:m.line, direction:m.direction }));
+      const r = await radar(L.latLngBounds([52.34, 13.08], [52.68, 13.76]), { results:800, bus:true, tram:true, subway:true, suburban:true, regional:true });
+      (r.movements || []).filter(m => m.line && m.tripId && m.direction && lname(m.line).toLowerCase() === key && prodOk(m.line)).forEach(m => addDir({ id:m.tripId, line:m.line, direction:m.direction }));
     } catch (e) {}
   }
   const el = $('#lineDirs'); el.innerHTML = '';
@@ -691,7 +719,7 @@ async function openTrip(id, stopId) {
       for (let i = prev; i < pts.length; i++) { const d = dist(pts[i], s.pos); if (d < best) { best = d; bi = i; } }
       s.idx = bi; prev = bi;
     });
-    trip = { id:t.id || id, line:t.line, lname:lname(t.line), color:colorOf(t.line), direction:t.direction, stops, pts };
+    trip = { id:t.id || id, line:t.line, operator:(t.line && t.line.operator && t.line.operator.name) || '', lname:lname(t.line), color:colorOf(t.line), direction:t.direction, stops, pts };
     drawRoute();
     ride = ride && ride.watchId != null ? { ...ride, lastI:null } : ride;
     setMode('line');
@@ -729,7 +757,7 @@ function renderLine() {
     <b style="flex:1;min-width:0">→ ${esc(trip.direction || '')}</b>
     <span class="muted small">${trip.stops.length} Hst.</span>
     <button class="btn sm" id="favLineBtn">${favL().some(f => f.name === trip.lname) ? '★' : '☆'}</button></div>
-    ${hofInfo(trip.lname)}<div class="row" style="margin-top:6px"><button class="btn pri" id="goRide" style="flex:1">▶ Fahrt starten (GPS)</button><button class="btn" id="oppBtn">⇄ Gegenrichtung</button></div>`;
+    ${trip.operator ? `<div class="muted small">Betreiber: ${esc(trip.operator)}</div>` : ''}${hofInfo(trip.lname)}<div class="row" style="margin-top:6px"><button class="btn pri" id="goRide" style="flex:1">▶ Fahrt starten (GPS)</button><button class="btn" id="oppBtn">⇄ Gegenrichtung</button></div>`;
   $('#goRide').onclick = startRide; $('#favLineBtn').onclick = toggleFavLine; $('#oppBtn').onclick = openOpposite;
   const el = $('#stopList'); el.innerHTML = '';
   trip.stops.forEach((s, i) => {
@@ -755,7 +783,7 @@ async function tickLine() {
   if (!trip) { setStatus('Linie wählen'); return; }
   if (tickN % 2 === 0) { try { await refreshTrip(); } catch (e) {} }
   const b = L.latLngBounds(trip.pts).pad(0.05);
-  const r = await radar(b, { results:600, bus:true, tram:true, subway:true, suburban:true });
+  const r = await radar(b, { results:600, bus:true, tram:true, subway:true, suburban:true, regional:true });
   const same = (r.movements || []).filter(m => m.line && lname(m.line) === trip.lname);
   drawVehicles(same, (n, m) => m.direction !== trip.direction, (n, m) => m.tripId === trip.id || (m.direction === trip.direction));
   if (mode === 'line') renderLineTimesOnly();
@@ -797,6 +825,46 @@ function locateOnce(center) {
 }
 $('#locate').onclick = () => locateOnce(true).catch(e => toast(e.message));
 
+/* ---- Fahrtrichtung oben (Build 12) ---- */
+let rotAng = 0, rotOn = false;
+function bearing(a, b) {
+  const r = Math.PI / 180, y = Math.sin((b[1] - a[1]) * r) * Math.cos(b[0] * r);
+  const x = Math.cos(a[0] * r) * Math.sin(b[0] * r) - Math.sin(a[0] * r) * Math.cos(b[0] * r) * Math.cos((b[1] - a[1]) * r);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+function routeHeading(i) {                       // Richtung der Strecke ca. 40 m voraus
+  const pts = trip && trip.pts; if (!pts || i == null || i >= pts.length - 1) return null;
+  let d = 0, j = i;
+  while (j < pts.length - 1 && d < 40) { d += dist(pts[j], pts[j + 1]); j++; }
+  return d < 5 ? null : bearing(pts[i], pts[j]);
+}
+function setRot(on) {
+  rotOn = !!on; store.set('rot', rotOn);
+  const m = $('#map');
+  if (rotOn) {
+    document.documentElement.style.setProperty('--dia', Math.ceil(Math.hypot(innerWidth, innerHeight)) + 'px');
+    m.classList.add('rot'); document.body.classList.add('rotmode');
+    map.dragging.disable(); map.touchZoom.disable(); map.doubleClickZoom.disable(); map.scrollWheelZoom.disable(); map.boxZoom.disable();
+  } else {
+    m.classList.remove('rot'); document.body.classList.remove('rotmode');
+    map.dragging.enable(); map.touchZoom.enable(); map.doubleClickZoom.enable(); map.scrollWheelZoom.enable(); map.boxZoom.enable();
+    document.documentElement.style.setProperty('--rot', '0deg'); rotAng = 0;
+  }
+  map.invalidateSize({ animate:false });
+  if (me) map.setView([me.lat, me.lng], map.getZoom(), { animate:false });
+}
+function applyHeading(h) {                       // h = Grad, 0 = Norden; Karte so drehen, dass h oben ist
+  if (!rotOn || h == null || isNaN(h)) return;
+  const target = -h;
+  let diff = ((target - rotAng) % 360 + 540) % 360 - 180;   // kürzester Weg
+  if (Math.abs(diff) < 4) return;                            // kleine Wackler ignorieren
+  rotAng += diff;
+  document.documentElement.style.setProperty('--rot', rotAng.toFixed(1) + 'deg');
+}
+$('#compass').onclick = () => { setRot(false); if (ride) renderTrip(); };
+$('#zIn').onclick = () => map.zoomIn(); $('#zOut').onclick = () => map.zoomOut();
+window.addEventListener('resize', () => { if (rotOn) { document.documentElement.style.setProperty('--dia', Math.ceil(Math.hypot(innerWidth, innerHeight)) + 'px'); map.invalidateSize({ animate:false }); } });
+
 function snap() {
   const p = [me.lat, me.lng], pts = trip.pts;
   const search = (a, b) => { let best = Infinity, bi = a; for (let i = a; i <= b; i++) { const d = dist(pts[i], p); if (d < best) { best = d; bi = i; } } return [bi, best]; };
@@ -816,6 +884,7 @@ async function startRide() {
 }
 function endRide() {
   if (ride) { if (ride.watchId != null) navigator.geolocation.clearWatch(ride.watchId); try { ride.wake && ride.wake.release(); } catch (e) {} }
+  if (rotOn) setRot(false);
   ride = null; pendingZiel = null; renderTrip(); renderLine();
 }
 function onPos(p) {
@@ -824,7 +893,12 @@ function onPos(p) {
   const s = snap(); ride.lastI = s.i; ride.off = s.d;
   let passed = 0; trip.stops.forEach((st, k) => { if (st.idx <= s.i) passed = k + 1; });
   ride.passed = passed;
-  if (ride.follow) map.panTo([me.lat, me.lng], { animate:true });
+  if (rotOn) {
+    let h = routeHeading(s.i);
+    if (h == null && p.coords.heading != null && !isNaN(p.coords.heading) && (p.coords.speed || 0) > 1.4) h = p.coords.heading;
+    ride.hdg = h != null ? h : ride.hdg; applyHeading(ride.hdg);
+  }
+  if (ride.follow) map.panTo([me.lat, me.lng], { animate:!rotOn });
   if (ride.ziel != null && !ride.alerted && passed >= ride.ziel) { ride.alerted = true; toast('🔔 Nächster Halt ist dein Ziel: ' + trip.stops[ride.ziel].name, 8000); if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); }
   if (mode === 'trip') renderTrip();
 }
@@ -837,7 +911,7 @@ async function detectBus() {
   const el = $('#v-trip'); el.innerHTML += '<div class="muted" style="margin-top:8px">Suche Bus in deiner Nähe …</div>';
   try {
     const [la, lo] = (me && me.manual) ? [me.lat, me.lng] : await locateOnce(false); const d = 0.003;
-    const r = await radar(L.latLngBounds([la - d, lo - d * 1.6], [la + d, lo + d * 1.6]), { bus:true, tram:true, subway:true, suburban:true });
+    const r = await radar(L.latLngBounds([la - d, lo - d * 1.6], [la + d, lo + d * 1.6]), { bus:true, tram:true, subway:true, suburban:true, regional:true });
     const c = (r.movements || []).filter(m => m.location && m.tripId).map(m => ({ m, d:dist([la, lo], [m.location.latitude, m.location.longitude]) })).filter(x => x.d < 250).sort((a, b) => a.d - b.d).slice(0, 5);
     renderTrip(c);
   } catch (e) { toast(e.message); renderTrip(); }
@@ -884,15 +958,16 @@ function renderTrip(cands) {
     ${ride.off > 150 ? '<div class="late small">⚠ Du bist nicht auf der Strecke dieser Fahrt (' + Math.round(ride.off) + ' m Abstand).</div>' : ''}
     ${bannerHtml}${nextHtml}${zielHtml}
     <div class="row" style="margin-top:10px"><select id="zielSel" style="flex:1"><option value="">Aussteigen an … (Ziel wählen)</option>${opts}</select></div>
-    <div class="row" style="margin-top:8px"><button class="btn" id="follow">${ride.follow ? '🎯 Karte folgt' : '🎯 Karte frei'}</button><button class="btn" id="endRide" style="flex:1">■ Fahrt beenden</button></div>`;
+    <div class="row" style="margin-top:8px"><button class="btn" id="follow">${ride.follow ? '🎯 Karte folgt' : '🎯 Karte frei'}</button><button class="btn" id="rotBtn">${rotOn ? '🧭 Norden oben' : '🧭 Fahrtrichtung oben'}</button><button class="btn" id="endRide" style="flex:1">■ Fahrt beenden</button></div>`;
   $('#zielSel').onchange = e => { ride.ziel = e.target.value === '' ? null : +e.target.value; ride.alerted = false; renderTrip(); };
   $('#follow').onclick = () => { ride.follow = !ride.follow; renderTrip(); };
+  $('#rotBtn').onclick = () => { setRot(!rotOn); if (rotOn) { ride.follow = true; if (ride.lastI != null) applyHeading(ride.hdg = routeHeading(ride.lastI)); } renderTrip(); };
   $('#endRide').onclick = endRide;
 }
 async function tickTrip() {
   if (!trip) { setStatus('Keine Fahrt gewählt'); return; }
   if (tickN % 2 === 0) { try { await refreshTrip(); } catch (e) {} }
-  const r = await radar(L.latLngBounds(trip.pts).pad(0.05), { results:600, bus:true, tram:true, subway:true, suburban:true });
+  const r = await radar(L.latLngBounds(trip.pts).pad(0.05), { results:600, bus:true, tram:true, subway:true, suburban:true, regional:true });
   const same = (r.movements || []).filter(m => m.line && lname(m.line) === trip.lname && m.direction === trip.direction);
   drawVehicles(same, null, m => false);
   renderTrip(); renderLineTimesOnly();
@@ -932,9 +1007,17 @@ async function poll(now) {
   timer = setTimeout(() => poll(false), POLL_MS);
 }
 map.on('moveend', () => { if (mode === 'live') poll(true); else if (mode === 'stop') loadNearSoon(); });
+/* Aufruf aus EigenHand: Adresse mit #linie=M44 öffnet direkt den Reiter Linie */
+function applyHash() {
+  const m = /^#linie=([^&]+)/i.exec(location.hash || ''); if (!m) return;
+  let l = ''; try { l = decodeURIComponent(m[1]).trim(); } catch (e) {}
+  if (!l) return;
+  setMode('line'); $('#lineQ').value = l; searchLine(l);
+}
+window.addEventListener('hashchange', applyHash);
 renderFavs();
 setMode('live');
+applyHash();
 </script>
 </body>
 </html>
- 
